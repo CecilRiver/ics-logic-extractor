@@ -312,7 +312,7 @@ export function buildMarkdown(extraction: ManualExtraction, merged: ManualMerged
       ['行为主体', '主体类型', '行为客体', '客体类型', '行为类型', '行为内容', '行为目标类型', '目标参数', '目标参数值', '操作对象', '操作值域', '原文依据', '来源分段'],
       merged.topology.map(({ row, sources }) => [row.subject, row.subjectType, row.object, row.objectType, row.actionType, row.content, row.targetType, row.targetParam, row.targetValue, row.operationObject, formatValueRangeCell(row), row.evidence, sources.join(', ')]),
     ),
-    '## 控制逻辑',
+    '## 业务逻辑',
     '',
     markdownTable(
       ['行为主体', '主体类型', '行为客体', '客体类型', '行为类型', '行为内容', '行为目标类型', '目标参数', '目标参数值', '操作对象', '操作值域', '触发原因', '触发类型', '触发结果', '原文依据', '来源分段'],
@@ -325,7 +325,7 @@ export function buildMarkdown(extraction: ManualExtraction, merged: ManualMerged
       '',
       `- 设备：${segment.devices.length} 条`,
       `- 业务拓扑：${segment.topology.length} 条`,
-      `- 控制逻辑：${segment.logic.length} 条`,
+      `- 业务逻辑：${segment.logic.length} 条`,
       segment.issues.length ? `- 解析提示：${segment.issues.join('；')}` : '',
       '',
     ].filter(Boolean).join('\n')),

@@ -40,7 +40,7 @@ defineProps<{ rows: Sourced<ManualLogicRow>[] }>();
           <td class="mono">{{ sources.join(', ') }}</td>
         </tr>
         <tr v-if="!rows.length">
-          <td colspan="16" class="mp-empty">暂无控制逻辑抽取结果</td>
+          <td colspan="16" class="mp-empty">暂无业务逻辑抽取结果</td>
         </tr>
       </tbody>
     </table>

@@ -55,7 +55,7 @@ type Tab = 'devices' | 'topology' | 'logic' | 'raw';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'devices', label: '设备' },
   { id: 'topology', label: '业务拓扑' },
-  { id: 'logic', label: '控制逻辑' },
+  { id: 'logic', label: '业务逻辑' },
   { id: 'raw', label: '原始输出' },
 ];
 
@@ -64,7 +64,7 @@ const STAGES: ManualStage[] = ['devices', 'topology', 'logic'];
 const STAGE_LABEL: Record<ManualStage, string> = {
   devices: '设备抽取',
   topology: '业务拓扑',
-  logic: '控制逻辑',
+  logic: '业务逻辑',
 };
 
 interface FileMeta {
@@ -326,7 +326,7 @@ async function loadPdf(source: File) {
       pageCount: result.pages.length,
     };
     readState.value = 'ready';
-    notice.value = '文档已就绪，点击「操作规范属性提取」生成业务逻辑。';
+    notice.value = '文档已就绪，点击「提取业务逻辑」生成业务逻辑。';
     extractCollapsed.value = false;
   } catch (error) {
     pages.value = [];
@@ -372,7 +372,7 @@ async function loadFile(next: File) {
     pages.value = parts;
     fileMeta.value = { name: next.name, size: next.size, kind: 'text', pageCount: 1 };
     readState.value = 'ready';
-    notice.value = '文档已就绪，点击「操作规范属性提取」生成业务逻辑。';
+    notice.value = '文档已就绪，点击「提取业务逻辑」生成业务逻辑。';
     extractCollapsed.value = false;
     if (!parts.length) warnings.value = ['文件中没有可抽取的文本。'];
   } catch (error) {
@@ -483,8 +483,8 @@ async function start(targets: ManualSegment[] = segments.value, mode: RunMode = 
     if (mode === 'attributes' && result.runs.some((run) => run.status === 'done')) {
       tab.value = 'topology';
       notice.value = failedCount
-        ? `操作规范属性提取结束：${failedCount} 个分段失败，可单独重试；已成功的结果可继续复核。`
-        : '操作规范属性提取完成：操作对象与操作值域见「业务拓扑」「控制逻辑」表。';
+        ? `提取业务逻辑结束：${failedCount} 个分段失败，可单独重试；已成功的结果可继续复核。`
+        : '提取业务逻辑完成：操作对象与操作值域见「业务拓扑」「业务逻辑」表。';
       resultsCollapsed.value = false;
       void scrollToSection(resultsSection.value);
       void saveHistory(true);
@@ -670,7 +670,7 @@ const canStart = computed(
     readState.value === 'ready',
 );
 
-const startLabel = computed(() => (running.value ? '运行中…' : '操作规范属性提取'));
+const startLabel = computed(() => (running.value ? '运行中…' : '提取业务逻辑'));
 
 function startAttributes() {
   void start(undefined, 'attributes');
@@ -729,7 +729,7 @@ function rawLength(stage: ManualStage): number {
                 : '检查服务中…'
           }}
         </span>
-        <span class="mp-muted">上传操作规范后，点击「操作规范属性提取」依次生成设备、业务拓扑与控制逻辑；结果可复核并导出。</span>
+        <span class="mp-muted">上传操作规范后，点击「提取业务逻辑」依次生成设备、业务拓扑与业务逻辑；结果可复核并导出。</span>
       </div>
 
       <div class="mp-grid">
@@ -767,7 +767,7 @@ function rawLength(stage: ManualStage): number {
           </div>
           <div class="mp-upload-actions">
             <button class="mp-btn" type="button" :disabled="running" @click="openFilePicker">
-              <Upload :size="14" />上传文件
+              <Upload :size="14" />读取文件
             </button>
           </div>
 
@@ -1004,7 +1004,7 @@ function rawLength(stage: ManualStage): number {
         <div class="mp-summary">
           <div><span>设备</span><b class="mono">{{ formatNumber(scope.devices) }}</b></div>
           <div><span>业务拓扑</span><b class="mono">{{ formatNumber(scope.topology) }}</b></div>
-          <div><span>控制逻辑</span><b class="mono">{{ formatNumber(scope.logic) }}</b></div>
+          <div><span>业务逻辑</span><b class="mono">{{ formatNumber(scope.logic) }}</b></div>
           <div><span>覆盖分段</span><b class="mono">{{ formatNumber(scope.sources) }}</b></div>
         </div>
 
