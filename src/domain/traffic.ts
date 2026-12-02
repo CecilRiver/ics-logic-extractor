@@ -173,6 +173,17 @@ export interface TrafficRunDetail {
   name: string;
   result: TrafficResult;
   variables: TrafficVariable[] | null;
+  logic: TrafficLogic[] | null;
+}
+
+export interface TrafficLogic {
+  unit: string;
+  plc?: string;
+  kind: string;
+  condition: string;
+  action: string;
+  basis: string;
+  confidence?: number;
 }
 
 /** 质量分：值域、类型、类别、依据四项，缺项或推断项扣分。 */

@@ -20,6 +20,7 @@ import {
   type TrafficCategory,
   type TrafficFrame,
   type TrafficJobView,
+  type TrafficLogic,
   type TrafficResult,
   type TrafficRunSummary,
   type TrafficStats,
@@ -29,6 +30,7 @@ import {
 import {
   collectTraffic,
   deleteTrafficRun,
+  extractRunLogic,
   extractRunVariables,
   fetchTrafficJob,
   listTrafficRuns,
@@ -75,6 +77,9 @@ const starting = ref(false);
 const errorMessage = ref('');
 const variables = ref<TrafficVariable[] | null>(null);
 const variablesError = ref('');
+const logic = ref<TrafficLogic[] | null>(null);
+const logicError = ref('');
+const resultTab = ref<'variables' | 'logic'>('variables');
 const expanded = ref<number[]>([]);
 
 const runs = ref<TrafficRunSummary[]>([]);
@@ -104,6 +109,7 @@ const pointNonZero = ref(true);
 const pointSearch = ref('');
 const trafficSection = ref<HTMLElement | null>(null);
 const unitsSection = ref<HTMLElement | null>(null);
+const logicSection = ref<HTMLElement | null>(null);
 const topSection = ref<HTMLElement | null>(null);
 const trafficCollapsed = ref(false);
 const unitsCollapsed = ref(false);
@@ -117,18 +123,18 @@ const units = computed<TrafficUnit[]>(() => result.value?.units ?? []);
 const isRunning = computed(() => job.value?.status === 'running');
 const parsed = computed(() => Boolean(result.value?.parsed) || units.value.length > 0);
 const traffic = computed(() => result.value?.traffic ?? null);
-const frames = computed(() => (traffic.value?.frames ?? []).filter((frame) => frame.category !== 'upload'));
+const frames = computed(() => traffic.value?.frames ?? []);
 const trafficStats = computed<TrafficStats>(() => {
   const collection = traffic.value;
   const visible = frames.value;
-  const statsFor = (category: 'runtime' | 'io') => {
+  const statsFor = (category: 'upload' | 'runtime' | 'io') => {
     const items = visible.filter((frame) => frame.category === category);
     return { frames: items.length, bytes: items.reduce((sum, frame) => sum + frame.bytes, 0) };
   };
   return {
     frames: visible.length,
     bytes: visible.reduce((sum, frame) => sum + frame.bytes, 0),
-    upload: collection?.stats?.upload ?? { frames: 0, bytes: 0 },
+    upload: statsFor('upload'),
     runtime: statsFor('runtime'),
     io: statsFor('io'),
     samples: collection?.stats?.samples ?? 0,
@@ -181,6 +187,16 @@ const quality = computed(() => summarizeQuality(allVariables.value));
 
 function baseTypeLabel(value: string): string {
   return (value || '').replace('（推断）', '').trim();
+}
+
+function logicLevel(confidence?: number): string {
+  if (typeof confidence !== 'number') return '—';
+  return confidence >= 80 ? '高' : confidence >= 60 ? '中' : '低';
+}
+
+function logicClass(confidence?: number): string {
+  if (typeof confidence !== 'number') return 'low';
+  return confidence >= 80 ? 'high' : confidence >= 60 ? 'mid' : 'low';
 }
 
 function normalizeVariables(rows: TrafficVariable[]): TrafficVariable[] {
@@ -256,12 +272,17 @@ function nextVarPage() {
 
 const trafficTabs: Array<{ id: 'all' | TrafficCategory; label: string }> = [
   { id: 'all', label: '全部' },
+  { id: 'upload', label: '上载' },
   { id: 'runtime', label: '运行' },
   { id: 'io', label: 'IO' },
 ];
 
 function categoryLabel(category: TrafficCategory): string {
   return category === 'upload' ? '上载' : category === 'runtime' ? '运行' : 'IO';
+}
+
+function protocolLabel(protocol: string): string {
+  return protocol === 'UMAS' ? 'Modbus/UMAS' : protocol;
 }
 
 const filteredFrames = computed(() => {
@@ -271,7 +292,7 @@ const filteredFrames = computed(() => {
     if (trafficDirection.value !== 'all' && frame.direction !== trafficDirection.value) return false;
     if (!keyword) return true;
     return [
-      frame.protocol, frame.function, frame.functionCode, frame.subfunction,
+      frame.protocol, protocolLabel(frame.protocol), frame.function, frame.functionCode, frame.subfunction,
       frame.summary, frame.source, frame.destination, frame.status, frame.session,
       frame.recordIndex, frame.address, frame.tid, frame.time,
       ...(frame.segments ?? []).map((segment) => segment.name),
@@ -293,6 +314,7 @@ function frameProperties(frame: TrafficFrame): Array<{ label: string; value: str
     if (value === null || value === undefined || value === '') return;
     items.push({ label, value: String(value) });
   };
+  add('时间戳', frame.time);
   add('源地址', frame.source);
   add('目的地址', frame.destination);
   add('事务号 TID', frame.tid);
@@ -319,6 +341,7 @@ const distribution = computed(() => {
   if (!stats) return [];
   const total = stats.bytes || 1;
   return [
+    { id: 'upload' as const, label: '上载', ...stats.upload, percent: (stats.upload.bytes / total) * 100 },
     { id: 'runtime' as const, label: '运行', ...stats.runtime, percent: (stats.runtime.bytes / total) * 100 },
     { id: 'io' as const, label: 'IO', ...stats.io, percent: (stats.io.bytes / total) * 100 },
   ];
@@ -423,6 +446,9 @@ function clearCurrentRun() {
   job.value = null;
   variables.value = null;
   variablesError.value = '';
+  logic.value = null;
+  logicError.value = '';
+  resultTab.value = 'variables';
   reverseError.value = '';
   expanded.value = [];
   expandedFrames.value = [];
@@ -455,9 +481,12 @@ async function openRun(name: string) {
   errorMessage.value = '';
   reverseError.value = '';
   variablesError.value = '';
+  logicError.value = '';
   try {
     const detail = await loadTrafficRun(name);
     variables.value = detail.variables ? normalizeVariables(detail.variables) : null;
+    logic.value = detail.logic ?? null;
+    resultTab.value = detail.logic?.length ? 'logic' : 'variables';
     expanded.value = [];
     resetFilters();
     resetTrafficView();
@@ -532,7 +561,10 @@ async function collect() {
   errorMessage.value = '';
   reverseError.value = '';
   variablesError.value = '';
+  logicError.value = '';
   variables.value = null;
+  logic.value = null;
+  resultTab.value = 'variables';
   expanded.value = [];
   expandedFrames.value = [];
   job.value = null;
@@ -573,7 +605,10 @@ async function reverse() {
   reversing.value = true;
   reverseError.value = '';
   variablesError.value = '';
+  logicError.value = '';
   variables.value = null;
+  logic.value = null;
+  resultTab.value = 'variables';
   try {
     const parsedResult = await parseTrafficRun(currentRunName.value);
     const parsedFields = parsedResult as unknown as Partial<TrafficResult>;
@@ -583,7 +618,7 @@ async function reverse() {
       status: 'done',
       stage: 'done',
       percent: 100,
-      message: `源码逆向完成：${parsedUnits.length} 个单元`,
+      message: `控制程序解析完成：${parsedUnits.length} 个单元`,
       result: {
         ...result.value,
         ...parsedFields,
@@ -609,21 +644,47 @@ async function extract() {
   if (!canExtract.value || !result.value || !currentRunName.value) return;
   extracting.value = true;
   variablesError.value = '';
+  logicError.value = '';
   try {
-    variables.value = normalizeVariables(await extractRunVariables(currentRunName.value));
+    const [variableResult, logicResult] = await Promise.allSettled([
+      extractRunVariables(currentRunName.value),
+      extractRunLogic(currentRunName.value),
+    ]);
+
+    if (variableResult.status === 'fulfilled') {
+      variables.value = normalizeVariables(variableResult.value);
+    } else {
+      variables.value = null;
+      variablesError.value = `关键变量提取失败：${errorText(variableResult.reason)}；可点击「提取业务逻辑」重试。`;
+    }
+
+    if (logicResult.status === 'fulfilled') {
+      logic.value = logicResult.value;
+    } else {
+      logic.value = null;
+      logicError.value = `业务逻辑解析失败：${errorText(logicResult.reason)}；可点击「提取业务逻辑」重试。`;
+    }
+
+    resultTab.value = logicResult.status === 'fulfilled' && logicResult.value.length
+      ? 'logic' : 'variables';
     resetFilters();
     unitsCollapsed.value = false;
     progressCollapsed.value = false;
     if (job.value) {
+      const parts: string[] = [];
+      if (variables.value) parts.push(`${variables.value.length} 个变量`);
+      if (logic.value) parts.push(`${logic.value.length} 条业务逻辑`);
       job.value = {
         ...job.value,
-        message: `变量解析完成：${variables.value.length} 个变量`,
+        message: parts.length
+          ? `业务逻辑提取完成：${parts.join(' / ')}`
+          : '业务逻辑提取失败，请查看错误信息',
       };
     }
-    void scrollToSection(() => unitsSection.value);
+    void scrollToSection(() => logicSection.value ?? unitsSection.value);
     await refreshRuns();
   } catch (error) {
-    variablesError.value = `变量解析失败：${errorText(error)}；可点击「解析变量与值域」重试。`;
+    variablesError.value = `提取业务逻辑失败：${errorText(error)}；可点击「提取业务逻辑」重试。`;
   } finally {
     extracting.value = false;
   }
@@ -646,7 +707,7 @@ function exportEvidence() {
 }
 
 function exportJson() {
-  if (result.value) exportResultJson(result.value, variables.value);
+  if (result.value) exportResultJson(result.value, variables.value, logic.value);
 }
 
 function exportXlsx() {
@@ -739,14 +800,14 @@ onUnmounted(stopPolling);
         <div class="tp-actions">
           <button class="mp-btn primary" type="button" :disabled="!canCollect" @click="collect">
             <LoaderCircle v-if="isRunning || starting" :size="15" class="mp-spin" />
-            <Activity v-else :size="15" />{{ isRunning ? '采集中…' : '收集流量' }}
+            <Activity v-else :size="15" />{{ isRunning ? '采集中…' : '抓取流量' }}
           </button>
         </div>
         <p class="tp-note">
-          填写多个 PLC 地址时，将一并采集运行 / IO 流量并解析控制程序。
+          填写多个 PLC 地址时，将一并采集上载、运行与 IO 流量并解析控制程序。
         </p>
         <p class="tp-note">
-          先收集上载、运行与 IO 流量并保存 PCAPNG，再依次点击「逆向源码」和「解析变量与值域」。
+          先收集上载、运行与 IO 流量并保存 PCAPNG，再依次点击「解析控制程序」和「提取业务逻辑」。
         </p>
         </div>
       </section>
@@ -769,11 +830,11 @@ onUnmounted(stopPolling);
                   : isRunning
                     ? '采集中'
                     : reversing
-                      ? '逆向中'
+                      ? '解析中'
                       : extracting
                         ? '提取中'
                         : parsed
-                          ? (variables ? '解析完成' : '逆向完成')
+                          ? (variables ? '解析完成' : '控制程序已解析')
                           : '采集完成'
               }}
             </span>
@@ -787,7 +848,7 @@ onUnmounted(stopPolling);
         <div v-if="!job" class="mp-placeholder compact">
           <FileText :size="22" />
           <b>还没有采集任务</b>
-          <span>填写 PLC 地址后点击「收集流量」；也可以从下方运行历史载入已有结果。</span>
+          <span>填写 PLC 地址后点击「抓取流量」；也可以从下方运行历史载入已有结果。</span>
         </div>
 
         <template v-else>
@@ -799,7 +860,7 @@ onUnmounted(stopPolling);
             <div class="mp-bar"><i :style="{ width: `${progressPercent}%` }" /></div>
           </div>
           <div v-if="job.message" class="tp-progress-message">{{ job.message }}</div>
-          <div v-if="reversing" class="tp-progress-message">正在逆向控制程序源码…</div>
+          <div v-if="reversing" class="tp-progress-message">正在解析控制程序…</div>
           <div v-if="extracting" class="tp-progress-message">正在提取关键变量、值域与物理模型参数…</div>
 
           <div v-for="warning in job.warnings" :key="warning" class="mp-hint">
@@ -809,7 +870,7 @@ onUnmounted(stopPolling);
             <XCircle :size="14" />{{ job.error }}
           </div>
           <div v-if="reverseError" class="mp-hint bad">
-            <XCircle :size="14" />逆向失败：{{ reverseError }}
+            <XCircle :size="14" />解析失败：{{ reverseError }}
           </div>
         </template>
 
@@ -835,7 +896,7 @@ onUnmounted(stopPolling);
         </div>
         <div v-else-if="traffic" class="mp-inline-state">
           <CheckCircle2 :size="14" />
-          已完成流量采集：{{ trafficStats.frames }} 帧 / {{ formatBytes(trafficStats.bytes) }}，在下方流量区点击「逆向源码」。
+          已完成流量采集：{{ trafficStats.frames }} 帧 / {{ formatBytes(trafficStats.bytes) }}，在下方流量区点击「解析控制程序」。
         </div>
         </div>
       </section>
@@ -843,7 +904,7 @@ onUnmounted(stopPolling);
 
     <section v-if="traffic" ref="trafficSection" class="mp-card tp-traffic">
       <div class="mp-card-head">
-        <div><Activity :size="16" /><h2>运行 / IO 流量</h2></div>
+        <div><Activity :size="16" /><h2>网络流量</h2></div>
         <div class="tp-traffic-head-actions">
           <span class="tp-current-run">
             当前运行 <code>{{ runLabel(currentRunName) }}</code>
@@ -853,11 +914,11 @@ onUnmounted(stopPolling);
             class="mp-btn primary"
             type="button"
             :disabled="!canReverse"
-            title="离线逆向控制程序源码"
+            title="离线解析控制程序"
             @click="reverse"
           >
             <LoaderCircle v-if="reversing" :size="15" class="mp-spin" />
-            <FileText v-else :size="15" />{{ reversing ? '逆向中…' : parsed ? '重新逆向' : '逆向源码' }}
+            <FileText v-else :size="15" />{{ reversing ? '解析中…' : '解析控制程序' }}
           </button>
           <a v-if="downloadUrl" class="mp-btn" :href="downloadUrl" download>下载 PCAPNG</a>
           <button class="mp-btn" type="button" @click="trafficCollapsed = !trafficCollapsed">
@@ -870,6 +931,7 @@ onUnmounted(stopPolling);
       <div class="tp-traffic-stats">
         <div><span>总帧数</span><b class="mono">{{ trafficStats.frames }}</b></div>
         <div><span>总字节</span><b class="mono">{{ formatBytes(trafficStats.bytes) }}</b></div>
+        <div><span>上载流量</span><b class="mono">{{ trafficStats.upload.frames }} 帧</b></div>
         <div><span>运行流量</span><b class="mono">{{ trafficStats.runtime.frames }} 帧</b></div>
         <div><span>IO 流量</span><b class="mono">{{ trafficStats.io.frames }} 帧</b></div>
         <div><span>采样轮次</span><b class="mono">{{ trafficStats.samples }}</b></div>
@@ -926,7 +988,7 @@ onUnmounted(stopPolling);
                 <td class="mono">{{ frame.time }}</td>
                 <td>{{ frame.direction === 'request' ? '请求' : '响应' }}</td>
                 <td><span class="mp-tag" :class="frame.category">{{ categoryLabel(frame.category) }}</span></td>
-                <td>{{ frame.protocol }}</td>
+                <td>{{ protocolLabel(frame.protocol) }}</td>
                 <td class="mono">{{ frame.function }}</td>
                 <td class="mono">{{ frame.tid ?? '—' }}</td>
                 <td class="tp-seg-label">{{ frameSegmentLabel(frame) }}</td>
@@ -957,6 +1019,7 @@ onUnmounted(stopPolling);
                         </table>
                       </div>
                     </div>
+                    <div class="tp-payload-title">Payload / 完整报文（含 MBAP）</div>
                     <pre class="tp-source">{{ frame.hex }}</pre>
                   </div>
                 </td>
@@ -1005,7 +1068,8 @@ onUnmounted(stopPolling);
       </div>
 
       <p class="tp-var-note">
-        流量文件：<code>{{ traffic.file }}</code>（PCAPNG 另含程序上载会话，用于离线解析）。
+        流量文件：<code>{{ traffic.file }}</code>（PCAPNG 与上方帧表均含程序上载、运行与 IO 流量）。
+        上载流量使用 UMAS over Modbus/TCP（功能码 0x5A），可在「上载」标签查看。
         扫描范围：%MW0–1023、%IW0–127、线圈 0–255、离散输入 0–255；地址映射为推测，仅作展示。
         PCAPNG 由采集端请求/响应重建，含合成 TCP 握手与 ACK，便于 Wireshark 查看。
       </p>
@@ -1028,10 +1092,10 @@ onUnmounted(stopPolling);
             @click="extract"
           >
             <LoaderCircle v-if="extracting" :size="15" class="mp-spin" />
-            <Play v-else :size="15" fill="currentColor" />{{ extracting ? '提取中…' : variables ? '重新解析变量与值域' : '解析变量与值域' }}
+            <Play v-else :size="15" fill="currentColor" />{{ extracting ? '提取中…' : '提取业务逻辑' }}
           </button>
           <span class="mp-chip ok">
-            <CheckCircle2 :size="13" />{{ variables ? '解析完成' : '源码已逆向' }} · {{ units.length }} 个单元
+            <CheckCircle2 :size="13" />{{ variables ? '解析完成' : '控制程序已解析' }} · {{ units.length }} 个单元
           </span>
           <button class="mp-btn" type="button" @click="unitsCollapsed = !unitsCollapsed">
             {{ unitsCollapsed ? '展开' : '收起' }}
@@ -1094,11 +1158,33 @@ onUnmounted(stopPolling);
         <XCircle :size="14" />{{ variablesError }}
       </div>
 
-      <template v-if="variables">
-        <div class="mp-progress-head tp-var-head">
-          <span>关键变量与值域</span>
-          <b class="mono">{{ variables.length }} 个变量</b>
-        </div>
+      <div
+        v-if="variables || logic || variablesError || logicError"
+        class="mp-tabs tp-result-tabs"
+        role="tablist"
+        aria-label="结果分类"
+      >
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="resultTab === 'logic'"
+          :class="{ active: resultTab === 'logic' }"
+          @click="resultTab = 'logic'"
+        >
+          业务逻辑<span>{{ logic?.length ?? 0 }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="resultTab === 'variables'"
+          :class="{ active: resultTab === 'variables' }"
+          @click="resultTab = 'variables'"
+        >
+          关键变量与值域<span>{{ variables?.length ?? 0 }}</span>
+        </button>
+      </div>
+
+      <template v-if="variables && resultTab === 'variables'">
         <div v-if="variablesEmpty" class="mp-placeholder compact">
           <FileText :size="22" />
           <b>没有提取到变量</b>
@@ -1193,6 +1279,57 @@ onUnmounted(stopPolling);
           部分变量的类型与类别为按代码用法推断，仅供参考；值域依据见「依据」列。
         </p>
       </template>
+
+      <div v-else-if="resultTab === 'variables'" class="mp-placeholder compact">
+        <FileText :size="22" />
+        <b>尚未提取关键变量</b>
+        <span>点击上方「提取业务逻辑」同时生成变量与业务逻辑。</span>
+      </div>
+
+      <div
+        ref="logicSection"
+        v-if="resultTab === 'logic'"
+        class="tp-logic-section"
+      >
+        <div v-if="logicError" class="mp-hint bad">
+          <XCircle :size="14" />{{ logicError }}
+        </div>
+        <div v-if="logic && !logic.length" class="mp-placeholder compact">
+          <FileText :size="22" />
+          <b>没有提取到业务逻辑</b>
+          <span>控制程序里没有识别到条件、赋值或功能块调用。</span>
+        </div>
+        <div v-else-if="logic?.length" class="mp-table-wrap tp-logic-wrap">
+          <table class="mp-table tp-logic-table">
+            <thead>
+              <tr>
+                <th>所属单元</th><th>PLC</th><th>逻辑类型</th><th>触发条件</th>
+                <th>执行动作</th><th>依据</th><th>置信度</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in logic" :key="`${row.unit}-${row.kind}-${index}`">
+                <td class="tp-var-unit">{{ row.unit }}</td>
+                <td class="mono">{{ row.plc || '—' }}</td>
+                <td><span class="mp-tag type">{{ row.kind }}</span></td>
+                <td class="tp-logic-condition">{{ row.condition }}</td>
+                <td class="tp-logic-action">{{ row.action }}</td>
+                <td class="mp-evidence">{{ row.basis }}</td>
+                <td>
+                  <span class="tp-score" :class="logicClass(row.confidence)">
+                    {{ row.confidence ?? '—' }}<template v-if="row.confidence != null"> · {{ logicLevel(row.confidence) }}</template>
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else-if="!logicError" class="mp-placeholder compact">
+          <FileText :size="22" />
+          <b>尚未提取业务逻辑</b>
+          <span>点击上方「提取业务逻辑」从已逆向源码生成规则。</span>
+        </div>
+      </div>
       </div>
     </section>
 
@@ -1294,7 +1431,7 @@ onUnmounted(stopPolling);
 
     <nav class="mp-quick-nav" aria-label="页面导航">
       <button type="button" title="回到参数" @click="goTop">参数</button>
-      <button v-if="traffic" type="button" title="跳转到运行 / IO 流量" @click="goTraffic">流量</button>
+      <button v-if="traffic" type="button" title="跳转到网络流量" @click="goTraffic">流量</button>
       <button v-if="parsed" type="button" title="跳转到控制程序" @click="goUnits">程序</button>
       <button type="button" title="打开运行历史" @click="historyOpen = true">历史</button>
     </nav>

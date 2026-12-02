@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
   TrafficCollection,
   TrafficFrame,
+  TrafficLogic,
   TrafficPoint,
   TrafficRunDetail,
   TrafficRunSummary,
@@ -351,6 +352,58 @@ async function runVariablesForDir(runDir: string): Promise<TrafficVariable[]> {
   return mergePhysicalModelVariables(variables);
 }
 
+function runLogicForDir(runDir: string): Promise<TrafficLogic[]> {
+  return new Promise<TrafficLogic[]>((resolvePromise, reject) => {
+    const { command, args, env } = pythonArgs(['logic', '--run-dir', runDir]);
+    const child = spawn(command, args, { cwd: pythonDir, env, windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    let result: TrafficLogic[] | null = null;
+    let errorMessage = '';
+
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('业务逻辑提取超时，请重试'));
+    }, VARIABLES_TIMEOUT_MS);
+
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout = consumeLines(stdout + chunk, (line) => {
+        let event: Record<string, unknown>;
+        try {
+          event = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (event.type === 'result' && Array.isArray(event.logic)) {
+          result = event.logic as TrafficLogic[];
+        } else if (event.type === 'error') {
+          errorMessage = String(event.message ?? '业务逻辑提取失败');
+        }
+      });
+    });
+
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4000);
+    });
+
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(new Error(`无法启动 Python：${error.message}`));
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && result) {
+        resolvePromise(result);
+      } else {
+        reject(new Error(errorMessage || stderr.trim() || `业务逻辑提取进程退出（code ${code ?? 'unknown'}）`));
+      }
+    });
+  });
+}
+
 function runParse(runDir: string): Promise<Record<string, unknown>> {
   const { command, args, env } = pythonArgs(['parse', '--run-dir', runDir]);
 
@@ -683,6 +736,17 @@ async function readRunVariables(dir: string): Promise<TrafficVariable[] | null> 
   }
 }
 
+async function readRunLogic(dir: string): Promise<TrafficLogic[] | null> {
+  try {
+    const value = JSON.parse(await readFile(join(dir, '04_逻辑', '业务逻辑.json'), 'utf8')) as {
+      logic?: unknown;
+    };
+    return Array.isArray(value.logic) ? (value.logic as TrafficLogic[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function listRuns(): Promise<TrafficRunSummary[]> {
   let entries;
   try {
@@ -835,7 +899,12 @@ async function loadRun(name: string): Promise<TrafficRunDetail | null> {
     traffic,
   };
 
-  return { name, result, variables: await readRunVariables(dir) };
+  return {
+    name,
+    result,
+    variables: await readRunVariables(dir),
+    logic: await readRunLogic(dir),
+  };
 }
 
 async function deleteRun(res: ServerResponse, name: string): Promise<void> {
@@ -920,6 +989,23 @@ export async function trafficMiddleware(
         send(res, 200, { name, runDir: dir, variables });
       } catch (error) {
         fail(res, 500, 'variables_failed', error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
+
+    const runLogicMatch = pathname.match(/^\/runs\/([0-9A-Za-z._-]+)\/logic$/);
+    if (runLogicMatch && req.method === 'POST') {
+      const name = runLogicMatch[1];
+      const dir = runDirFor(name);
+      if (!dir || !(await readManifest(dir))) {
+        fail(res, 404, 'not_found', '运行记录不存在');
+        return;
+      }
+      try {
+        const logic = await runLogicForDir(dir);
+        send(res, 200, { name, runDir: dir, logic });
+      } catch (error) {
+        fail(res, 500, 'logic_failed', error instanceof Error ? error.message : String(error));
       }
       return;
     }

@@ -1,6 +1,7 @@
 import {
   summarizeQuality,
   variableQuality,
+  type TrafficLogic,
   type TrafficResult,
   type TrafficVariable,
 } from '@/domain/traffic';
@@ -270,6 +271,7 @@ export function buildResultJson(
   result: TrafficResult,
   variables: TrafficVariable[] | null,
   generatedAt?: string,
+  logic?: TrafficLogic[] | null,
 ): string {
   const units = result.units.map(({ text: _text, ...unit }) => unit);
   return JSON.stringify(
@@ -289,9 +291,11 @@ export function buildResultJson(
         parsed: result.parsed ?? false,
         unitCount: units.length,
         variableCount: variables?.length ?? 0,
+        logicCount: logic?.length ?? 0,
         units,
       },
       variables: variables?.map((row) => ({ ...row, quality: variableQuality(row) })) ?? [],
+      logic: logic ?? [],
     },
     null,
     2,
@@ -326,10 +330,14 @@ export function exportEvidenceHtml(result: TrafficResult, variables: TrafficVari
   );
 }
 
-export function exportResultJson(result: TrafficResult, variables: TrafficVariable[] | null): void {
+export function exportResultJson(
+  result: TrafficResult,
+  variables: TrafficVariable[] | null,
+  logic?: TrafficLogic[] | null,
+): void {
   downloadText(
     `${fileBase(result)}_解析结果.json`,
-    buildResultJson(result, variables),
+    buildResultJson(result, variables, undefined, logic),
     'application/json;charset=utf-8',
   );
 }

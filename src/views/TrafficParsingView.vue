@@ -3,7 +3,7 @@ import TrafficParsing from '@/features/traffic-parsing/TrafficParsing.vue';
 
 const FLOW = [
   ['01', '配置网络'],
-  ['02', '收集流量'],
+  ['02', '抓取流量'],
   ['03', '离线解析'],
   ['04', '变量属性'],
 ] as const;

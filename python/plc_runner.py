@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 
+from plcrev import logic as logicmod
 from plcrev.m340 import pathbase, pou as poumod, stsource, variables
 from plcrev.m340.client import MAX_RECORDS, PlcReader
 from plcrev.m340.modbus import ModbusReader
@@ -591,7 +592,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     )
     progress("pack", 93, "生成 PCAPNG 流量文件")
 
-    frames = modbus_frames
+    frames = upload_frames + modbus_frames
     for index, frame in enumerate(frames, 1):
         frame["index"] = index
 
@@ -658,7 +659,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     for warning in warnings:
         emit({"type": "warning", "message": warning})
 
-    progress("done", 100, f"流量采集完成：{len(frames)} 帧（运行 / IO）")
+    progress("done", 100, f"流量采集完成：{len(frames)} 帧（上载 / 运行 / IO）")
     emit({
         "type": "result",
         "runDir": run_dir,
@@ -716,6 +717,7 @@ def cmd_parse(args: argparse.Namespace) -> int:
             os.remove(os.path.join(out_dir, name))
     # 逆向源码后旧变量表已失效，必须重新执行变量解析。
     shutil.rmtree(os.path.join(run_dir, "03_变量"), ignore_errors=True)
+    shutil.rmtree(os.path.join(run_dir, "04_逻辑"), ignore_errors=True)
     written = stsource.write_all(sources, out_dir)
     st_files = [os.path.basename(path) for path in written]
 
@@ -962,6 +964,53 @@ def _read_run_units(run_dir: str):
     return sources
 
 
+def _run_unit_sources(run_dir: str):
+    """按 manifest 顺序返回 (单元名, PLC, ST 文本)，供业务逻辑提取使用。"""
+    manifest = {}
+    try:
+        with open(os.path.join(run_dir, "manifest.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except Exception:  # noqa: BLE001
+        pass
+    meta = manifest.get("units") if isinstance(manifest.get("units"), list) else []
+    src_dir = os.path.join(run_dir, "02_逆向")
+    try:
+        files = sorted(
+            [name for name in os.listdir(src_dir) if name.endswith(".st")],
+            key=lambda name: (name.startswith("m251_"), name.lower()),
+        )
+    except OSError:
+        files = []
+
+    if meta and all(isinstance(item, dict) and item.get("file") for item in meta):
+        items = []
+        for item in meta:
+            file_name = os.path.basename(str(item["file"]))
+            path = os.path.join(src_dir, file_name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            items.append((str(item.get("name") or file_name), str(item.get("plc") or ""), text))
+        return items
+
+    items = []
+    for index, file_name in enumerate(files):
+        info = meta[index] if index < len(meta) and isinstance(meta[index], dict) else {}
+        try:
+            with open(os.path.join(src_dir, file_name), encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        name = str(info.get("name") or "")
+        if not name:
+            match = re.search(r"0x([0-9A-Fa-f]+)", file_name)
+            name = f"单元 {int(match.group(1), 16):05X}" if match else f"单元 {index + 1}"
+        items.append((name, str(info.get("plc") or ""), text))
+    return items
+
+
 def _find_stu(run_dir: str) -> str | None:
     stu_dir = os.path.join(run_dir, "00_输入")
     if not os.path.isdir(stu_dir):
@@ -1010,6 +1059,32 @@ def cmd_variables(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_logic(args: argparse.Namespace) -> int:
+    run_dir = args.run_dir
+    if not os.path.isdir(os.path.join(run_dir, "02_逆向")):
+        return fail(f"运行目录里没有 02_逆向：{run_dir}")
+
+    sources = _run_unit_sources(run_dir)
+    if not sources:
+        return fail("运行目录里没有 ST 源码，请先完成控制程序解析")
+
+    rows: list[dict] = []
+    for name, plc, text in sources:
+        rows.extend(logicmod.extract(text, name, plc))
+
+    out_dir = os.path.join(run_dir, "04_逻辑")
+    os.makedirs(out_dir, exist_ok=True)
+    saved = os.path.join(out_dir, "业务逻辑.json")
+    with open(saved, "w", encoding="utf-8") as fh:
+        json.dump({
+            "run_dir": run_dir,
+            "logic": rows,
+        }, fh, ensure_ascii=False, indent=2)
+
+    emit({"type": "result", "runDir": run_dir, "saved": saved, "logic": rows})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="plc_runner", description="业务逻辑提取工具的 PLC 解析运行器")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1044,6 +1119,10 @@ def build_parser() -> argparse.ArgumentParser:
     var.add_argument("--run-dir", required=True)
     var.add_argument("--stu", help="默认复用运行目录 00_输入 里的 .stu")
     var.set_defaults(func=cmd_variables)
+
+    logic = sub.add_parser("logic", help="从已解析的 ST 源码提取业务逻辑")
+    logic.add_argument("--run-dir", required=True)
+    logic.set_defaults(func=cmd_logic)
     return parser
 
 

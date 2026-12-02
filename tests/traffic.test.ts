@@ -143,4 +143,48 @@ suite('traffic variable extraction', () => {
     expect(String(error?.message ?? '')).toMatch(/超时|无法连接/);
     expect(readdirSync(root).filter((name) => !name.startsWith('.'))).toHaveLength(0);
   });
+
+  it('aggregates ST branches into higher-level business logic rules', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'traffic-logic-'));
+    cleanup.push(dir);
+    mkdirSync(join(dir, '02_逆向'), { recursive: true });
+    const source = [
+      'PROGRAM Demo',
+      'VAR',
+      '    Reset : BOOL;',
+      '    State : REAL;',
+      '    Initialized : BOOL;',
+      '    Alpha : REAL;',
+      '    Ts : REAL;',
+      '    TC : REAL;',
+      '    TopLevel : REAL;',
+      'END_VAR',
+      '',
+      'TopLevel := 1.0;',
+      'IF Reset OR NOT Initialized THEN',
+      '    State := 0.0;',
+      '    Initialized := TRUE;',
+      'END_IF;',
+      'IF (TC + Ts) > 0.0 THEN',
+      '    Alpha := Ts / (TC + Ts);',
+      'ELSE',
+      '    Alpha := 1.0;',
+      'END_IF;',
+      'END_PROGRAM',
+      '',
+    ].join('\n');
+    writeFileSync(join(dir, '02_逆向', 'st_01_0x00001.st'), source, 'utf8');
+
+    const result = run(['logic', '--run-dir', dir]);
+    expect(result.status).toBe(0);
+
+    const output = result.events.find((event) => event.type === 'result');
+    const rows = output?.logic as Array<Record<string, string>>;
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows.some((row) => row.action.includes('State := 0.0') && row.action.includes('Initialized := TRUE'))).toBe(true);
+    expect(rows.some((row) => row.condition.includes('(TC + Ts) > 0.0') && row.action.includes('Alpha'))).toBe(true);
+    expect(rows.some((row) => row.condition.startsWith('否则') && row.action.includes('Alpha := 1.0'))).toBe(true);
+    expect(rows.some((row) => row.action === '进入 THEN 分支')).toBe(false);
+    expect(readdirSync(join(dir, '04_逻辑'))).toContain('业务逻辑.json');
+  });
 });

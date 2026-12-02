@@ -1,6 +1,7 @@
 import type {
   TrafficJobInput,
   TrafficJobView,
+  TrafficLogic,
   TrafficRunDetail,
   TrafficRunSummary,
   TrafficVariable,
@@ -129,4 +130,13 @@ export async function extractRunVariables(name: string): Promise<TrafficVariable
     body: '{}',
   });
   return Array.isArray(body.variables) ? (body.variables as TrafficVariable[]) : [];
+}
+
+export async function extractRunLogic(name: string): Promise<TrafficLogic[]> {
+  const body = await request(`/api/traffic/runs/${encodeURIComponent(name)}/logic`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  return Array.isArray(body.logic) ? (body.logic as TrafficLogic[]) : [];
 }
