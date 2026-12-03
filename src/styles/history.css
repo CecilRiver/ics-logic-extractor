@@ -43,13 +43,13 @@
 }
 
 .mp-run-main b {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--mp-font-scale));
   font-weight: 600;
 }
 
 .mp-run-main small {
   color: var(--mp-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--mp-font-scale));
 }
 
 .mp-run-actions {
@@ -70,7 +70,7 @@
 
 .mp-run-sha {
   color: #52657a;
-  font-size: 11px;
+  font-size: calc(11px * var(--mp-font-scale));
   white-space: nowrap;
 }
 
@@ -86,7 +86,7 @@
   width: 44px;
   padding: 10px 6px;
   color: #4d6075;
-  font-size: 11px;
+  font-size: calc(11px * var(--mp-font-scale));
   background: #fff;
   border: 1px solid var(--mp-line);
   border-left: 0;
@@ -111,7 +111,7 @@
   height: 18px;
   padding: 0 5px;
   color: #fff;
-  font-size: 10px;
+  font-size: calc(10px * var(--mp-font-scale));
   font-style: normal;
   line-height: 18px;
   text-align: center;
@@ -167,12 +167,12 @@
 
 .mp-history-drawer-title h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(15px * var(--mp-font-scale));
   font-weight: 600;
 }
 
 .mp-history-drawer-title span {
-  font-size: 11px;
+  font-size: calc(11px * var(--mp-font-scale));
 }
 
 .mp-history-drawer-actions {

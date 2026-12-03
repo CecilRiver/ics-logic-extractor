@@ -1,3 +1,8 @@
+:root {
+  /* 全局字号缩放系数：1 为原始大小，调大即可整体放大界面文字。 */
+  --mp-font-scale: 1.2;
+}
+
 html,
 body,
 #app {
@@ -24,7 +29,7 @@ input {
 
 .mp-app .mp-eyebrow {
   color: var(--mp-blue);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--mp-font-scale));
   font-weight: 700;
   letter-spacing: .14em;
 }
@@ -42,7 +47,7 @@ input {
   gap: 6px;
   padding: 7px 11px;
   color: #5c6c80;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--mp-font-scale));
   text-decoration: none;
   border: 1px solid transparent;
   border-radius: 9px;
@@ -64,11 +69,95 @@ input {
 .mp-nav em {
   padding: 1px 6px;
   color: var(--mp-amber);
-  font-size: 10px;
+  font-size: calc(10px * var(--mp-font-scale));
   font-style: normal;
   background: #fdf6e7;
   border: 1px solid #efe0bf;
   border-radius: 999px;
+}
+
+.mp-font-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  opacity: .35;
+  transition: opacity .18s;
+}
+
+/* 平时只留一个很淡的入口，鼠标移到顶栏或展开后才明显 */
+.mp-topbar:hover .mp-font-control,
+.mp-font-control:focus-within,
+.mp-font-control.is-open {
+  opacity: 1;
+}
+
+.mp-font-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #fff;
+  border: 1px solid var(--mp-line);
+  border-radius: 8px;
+}
+
+.mp-font-stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  color: #4d6075;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .16s, color .16s;
+}
+
+.mp-font-stepper button:hover:not(:disabled) {
+  color: var(--mp-blue);
+  background: var(--mp-blue-soft);
+}
+
+.mp-font-stepper button:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+}
+
+.mp-font-stepper .mp-font-value {
+  min-width: 46px;
+  color: var(--mp-blue);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.mp-font-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: #8695a5;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background .16s, color .16s;
+}
+
+.mp-font-toggle:hover,
+.mp-font-toggle.active {
+  color: var(--mp-blue);
+  background: var(--mp-blue-soft);
 }
 
 .mp-view-heading {
@@ -82,7 +171,7 @@ input {
 
 .mp-view-heading h1 {
   margin: 3px 0 5px;
-  font-size: clamp(24px, 3vw, 30px);
+  font-size: calc(clamp(24px, 3vw, 30px) * var(--mp-font-scale));
   font-weight: 600;
   letter-spacing: -.015em;
   line-height: 1.25;
@@ -92,7 +181,7 @@ input {
   max-width: 760px;
   margin: 0;
   color: var(--mp-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--mp-font-scale));
 }
 
 .mp-view-heading .mp-flow {
@@ -108,6 +197,10 @@ input {
   .mp-nav {
     width: 100%;
     margin-left: 0;
+  }
+
+  .mp-font-control {
+    margin-left: auto;
   }
 
   .mp-nav a {

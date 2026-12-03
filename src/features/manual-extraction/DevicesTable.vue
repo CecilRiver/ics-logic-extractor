@@ -11,7 +11,7 @@ function locationTone(location: string): string {
 </script>
 
 <template>
-  <div class="mp-table-wrap">
+  <div class="mp-table-wrap mp-table-scroll">
     <table class="mp-table">
       <thead>
         <tr>

@@ -5,7 +5,7 @@ defineProps<{ rows: Sourced<ManualTopologyRow>[] }>();
 </script>
 
 <template>
-  <div class="mp-table-wrap">
+  <div class="mp-table-wrap mp-table-scroll">
     <table class="mp-table wide">
       <thead>
         <tr>
