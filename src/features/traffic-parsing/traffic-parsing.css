@@ -187,29 +187,96 @@
   font-size: calc(11px * var(--mp-font-scale));
 }
 
-.tp-result-tabs {
-  margin: 14px 0 12px;
+.tp-logic-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--mp-line);
+}
+
+.tp-logic-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.tp-logic-head h3 {
+  margin: 0;
+  color: var(--mp-ink);
+  font-size: calc(15px * var(--mp-font-scale));
+  font-weight: 600;
+}
+
+.tp-logic-head span {
+  font-size: calc(11.5px * var(--mp-font-scale));
 }
 
 .tp-logic-wrap {
-  max-height: 420px;
+  max-height: 480px;
   overflow: auto;
 }
 
 .tp-logic-table {
-  min-width: 1150px;
+  width: 100%;
+  min-width: 1000px;
+}
+
+.tp-logic-type {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 
 .tp-logic-condition,
 .tp-logic-action {
-  max-width: 260px;
+  max-width: 220px;
   font-size: calc(12px * var(--mp-font-scale));
   white-space: normal;
   word-break: break-word;
 }
 
+.tp-logic-basis {
+  display: block;
+  margin-top: 4px;
+  color: var(--mp-muted);
+  font-size: calc(10.5px * var(--mp-font-scale));
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
 .tp-logic-action {
   color: #2f5f95;
+}
+
+.tp-logic-vars,
+.tp-logic-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 200px;
+}
+
+.tp-var-chip,
+.tp-range-chip {
+  padding: 2px 7px;
+  font-size: calc(11px * var(--mp-font-scale));
+  line-height: 1.5;
+  border-radius: 6px;
+  word-break: break-word;
+}
+
+.tp-var-chip {
+  color: #3e5268;
+  font-weight: 600;
+  background: #f4f8fc;
+  border: 1px solid #e3eaf3;
+}
+
+.tp-range-chip {
+  color: #52657a;
+  background: #f8fafc;
+  border: 1px solid #e7edf5;
 }
 
 .tp-note {
@@ -547,6 +614,16 @@
 .tp-pagination .mp-btn {
   height: 30px;
   padding: 0 10px;
+}
+
+.tp-pagination select {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--mp-ink);
+  font-size: calc(12px * var(--mp-font-scale));
+  background: #fff;
+  border: 1px solid var(--mp-line);
+  border-radius: 8px;
 }
 
 .tp-q,

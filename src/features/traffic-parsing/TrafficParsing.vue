@@ -15,8 +15,6 @@ import {
   XCircle,
 } from 'lucide-vue-next';
 import {
-  summarizeQuality,
-  variableQuality,
   type TrafficCategory,
   type TrafficFrame,
   type TrafficJobView,
@@ -79,7 +77,6 @@ const variables = ref<TrafficVariable[] | null>(null);
 const variablesError = ref('');
 const logic = ref<TrafficLogic[] | null>(null);
 const logicError = ref('');
-const resultTab = ref<'variables' | 'logic'>('variables');
 const expanded = ref<number[]>([]);
 
 const runs = ref<TrafficRunSummary[]>([]);
@@ -89,13 +86,8 @@ const deleteTarget = ref('');
 const deleting = ref(false);
 const historyOpen = ref(false);
 const unitSearch = ref('');
-const varSearch = ref('');
-const varTypeFilter = ref('all');
-const varCategoryFilter = ref('all');
-const varQualityFilter = ref('all');
-const varHasRange = ref(false);
-const varPage = ref(1);
-const varPageSize = ref(20);
+const logicPage = ref(1);
+const logicPageSize = ref(20);
 
 const reversing = ref(false);
 const extracting = ref(false);
@@ -175,19 +167,8 @@ const canExtract = computed(() =>
   parsed.value && Boolean(currentRunName.value)
   && !busy.value && !isRunning.value && !starting.value,
 );
-const variablesEmpty = computed(() => variables.value !== null && variables.value.length === 0);
-
 const allVariables = computed(() => variables.value ?? []);
 const hasVariables = computed(() => allVariables.value.length > 0);
-const hasInferred = computed(() => allVariables.value.some((row) => row.inferred));
-const decoratedVariables = computed(() =>
-  allVariables.value.map((row) => ({ row, quality: variableQuality(row) })),
-);
-const quality = computed(() => summarizeQuality(allVariables.value));
-
-function baseTypeLabel(value: string): string {
-  return (value || '').replace('（推断）', '').trim();
-}
 
 function logicLevel(confidence?: number): string {
   if (typeof confidence !== 'number') return '—';
@@ -199,18 +180,84 @@ function logicClass(confidence?: number): string {
   return confidence >= 80 ? 'high' : confidence >= 60 ? 'mid' : 'low';
 }
 
-function normalizeVariables(rows: TrafficVariable[]): TrafficVariable[] {
-  return rows.map((row) => {
-    const inferred = Boolean(row.inferred)
-      || row.type.includes('（推断）')
-      || row.category.includes('（推断）');
-    return {
-      ...row,
-      type: row.type.replace('（推断）', ''),
-      category: row.category.replace('（推断）', ''),
-      inferred,
-    };
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+interface LogicRowView extends TrafficLogic {
+  key: string;
+  variables: TrafficVariable[];
+}
+
+const combinedLogicRows = computed<LogicRowView[]>(() => {
+  const vars = allVariables.value;
+  const logicRows = logic.value ?? [];
+  const matched = new Set<string>();
+  const varKey = (row: TrafficVariable) => `${row.unit}\u0000${row.name}`;
+  const rows: LogicRowView[] = logicRows.map((row, index) => {
+    const unitVars = vars.filter((item) => item.unit === row.unit);
+    const candidates = unitVars.length ? unitVars : vars;
+    const text = `${row.condition} ${row.action} ${row.basis}`;
+    const related = candidates.filter((item) => {
+      if (!item.name) return false;
+      try {
+        return new RegExp(`\\b${escapeRegExp(item.name)}\\b`).test(text);
+      } catch {
+        return false;
+      }
+    });
+    related.forEach((item) => matched.add(varKey(item)));
+    return { ...row, key: `logic-${index}`, variables: related };
   });
+
+  const unmatched = new Map<string, TrafficVariable[]>();
+  for (const item of vars) {
+    if (matched.has(varKey(item))) continue;
+    const unit = item.unit || '未归属单元';
+    const list = unmatched.get(unit) ?? [];
+    list.push(item);
+    unmatched.set(unit, list);
+  }
+  for (const [unit, items] of unmatched) {
+    rows.push({
+      key: `vars-${unit}`,
+      unit,
+      plc: logicRows.find((item) => item.unit === unit)?.plc,
+      kind: logicRows.length ? '其他关键变量' : '关键变量',
+      condition: '—',
+      action: logicRows.length ? '未被具体业务规则直接引用' : '变量与值域',
+      basis: '变量表',
+      variables: items,
+    });
+  }
+  return rows;
+});
+
+const logicPageCount = computed(() =>
+  Math.max(1, Math.ceil(combinedLogicRows.value.length / logicPageSize.value)),
+);
+
+const pagedLogicRows = computed(() => {
+  const page = Math.min(Math.max(1, logicPage.value), logicPageCount.value);
+  const start = (page - 1) * logicPageSize.value;
+  return combinedLogicRows.value.slice(start, start + logicPageSize.value);
+});
+
+watch(logicPageSize, () => {
+  logicPage.value = 1;
+});
+
+watch(combinedLogicRows, (rows) => {
+  const max = Math.max(1, Math.ceil(rows.length / logicPageSize.value));
+  if (logicPage.value > max) logicPage.value = max;
+});
+
+function prevLogicPage() {
+  if (logicPage.value > 1) logicPage.value -= 1;
+}
+
+function nextLogicPage() {
+  if (logicPage.value < logicPageCount.value) logicPage.value += 1;
 }
 
 const filteredUnits = computed(() => {
@@ -221,54 +268,9 @@ const filteredUnits = computed(() => {
   );
 });
 
-const filteredVariables = computed(() => {
-  const keyword = varSearch.value.trim().toLowerCase();
-  return decoratedVariables.value.filter(({ row, quality: item }) => {
-    if (varTypeFilter.value !== 'all' && baseTypeLabel(row.type) !== varTypeFilter.value) return false;
-    if (varCategoryFilter.value !== 'all' && baseTypeLabel(row.category) !== varCategoryFilter.value) return false;
-    if (varQualityFilter.value !== 'all' && item.level !== varQualityFilter.value) return false;
-    if (varHasRange.value && (!row.range || row.range === '未定')) return false;
-    if (!keyword) return true;
-    return [row.unit, row.name, row.type, row.category, row.range, row.basis]
-      .join(' ')
-      .toLowerCase()
-      .includes(keyword);
-  });
-});
-
-const varPageCount = computed(() =>
-  Math.max(1, Math.ceil(filteredVariables.value.length / varPageSize.value)),
-);
-
-const pagedVariables = computed(() => {
-  const page = Math.min(Math.max(1, varPage.value), varPageCount.value);
-  const start = (page - 1) * varPageSize.value;
-  return filteredVariables.value.slice(start, start + varPageSize.value);
-});
-
-watch(
-  [varSearch, varTypeFilter, varCategoryFilter, varQualityFilter, varHasRange, varPageSize],
-  () => {
-    varPage.value = 1;
-  },
-);
-
-watch(filteredVariables, (list) => {
-  const max = Math.max(1, Math.ceil(list.length / varPageSize.value));
-  if (varPage.value > max) varPage.value = max;
-});
-
 watch(historyOpen, (open) => {
   if (!open) deleteTarget.value = '';
 });
-
-function prevVarPage() {
-  if (varPage.value > 1) varPage.value -= 1;
-}
-
-function nextVarPage() {
-  if (varPage.value < varPageCount.value) varPage.value += 1;
-}
 
 const trafficTabs: Array<{ id: 'all' | TrafficCategory; label: string }> = [
   { id: 'all', label: '全部' },
@@ -421,12 +423,7 @@ function stopPolling() {
 
 function resetFilters() {
   unitSearch.value = '';
-  varSearch.value = '';
-  varTypeFilter.value = 'all';
-  varCategoryFilter.value = 'all';
-  varQualityFilter.value = 'all';
-  varHasRange.value = false;
-  varPage.value = 1;
+  logicPage.value = 1;
 }
 
 async function refreshRuns() {
@@ -448,7 +445,6 @@ function clearCurrentRun() {
   variablesError.value = '';
   logic.value = null;
   logicError.value = '';
-  resultTab.value = 'variables';
   reverseError.value = '';
   expanded.value = [];
   expandedFrames.value = [];
@@ -484,9 +480,8 @@ async function openRun(name: string) {
   logicError.value = '';
   try {
     const detail = await loadTrafficRun(name);
-    variables.value = detail.variables ? normalizeVariables(detail.variables) : null;
+    variables.value = detail.variables ?? null;
     logic.value = detail.logic ?? null;
-    resultTab.value = detail.logic?.length ? 'logic' : 'variables';
     expanded.value = [];
     resetFilters();
     resetTrafficView();
@@ -564,7 +559,6 @@ async function collect() {
   logicError.value = '';
   variables.value = null;
   logic.value = null;
-  resultTab.value = 'variables';
   expanded.value = [];
   expandedFrames.value = [];
   job.value = null;
@@ -608,7 +602,6 @@ async function reverse() {
   logicError.value = '';
   variables.value = null;
   logic.value = null;
-  resultTab.value = 'variables';
   try {
     const parsedResult = await parseTrafficRun(currentRunName.value);
     const parsedFields = parsedResult as unknown as Partial<TrafficResult>;
@@ -652,7 +645,7 @@ async function extract() {
     ]);
 
     if (variableResult.status === 'fulfilled') {
-      variables.value = normalizeVariables(variableResult.value);
+      variables.value = variableResult.value;
     } else {
       variables.value = null;
       variablesError.value = `关键变量提取失败：${errorText(variableResult.reason)}；可点击「提取业务逻辑」重试。`;
@@ -665,8 +658,6 @@ async function extract() {
       logicError.value = `业务逻辑解析失败：${errorText(logicResult.reason)}；可点击「提取业务逻辑」重试。`;
     }
 
-    resultTab.value = logicResult.status === 'fulfilled' && logicResult.value.length
-      ? 'logic' : 'variables';
     resetFilters();
     unitsCollapsed.value = false;
     progressCollapsed.value = false;
@@ -1158,176 +1149,90 @@ onUnmounted(stopPolling);
         <XCircle :size="14" />{{ variablesError }}
       </div>
 
-      <div
-        v-if="variables || logic || variablesError || logicError"
-        class="mp-tabs tp-result-tabs"
-        role="tablist"
-        aria-label="结果分类"
-      >
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="resultTab === 'logic'"
-          :class="{ active: resultTab === 'logic' }"
-          @click="resultTab = 'logic'"
-        >
-          业务逻辑<span>{{ logic?.length ?? 0 }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="resultTab === 'variables'"
-          :class="{ active: resultTab === 'variables' }"
-          @click="resultTab = 'variables'"
-        >
-          关键变量与值域<span>{{ variables?.length ?? 0 }}</span>
-        </button>
-      </div>
-
-      <template v-if="variables && resultTab === 'variables'">
-        <div v-if="variablesEmpty" class="mp-placeholder compact">
-          <FileText :size="22" />
-          <b>没有提取到变量</b>
-          <span>源码里没有可识别的赋值或比较语句。</span>
-        </div>
-        <template v-else>
-          <div class="tp-var-toolbar">
-            <input v-model="varSearch" type="text" placeholder="搜索变量 / 类型 / 依据…" />
-            <select v-model="varTypeFilter" aria-label="类型筛选">
-              <option value="all">全部类型</option>
-              <option value="BOOL">BOOL</option>
-              <option value="REAL">REAL</option>
-              <option value="INT">INT</option>
-              <option value="实例">实例</option>
-              <option value="ARRAY[REAL]">ARRAY[REAL]</option>
-              <option value="未知">未知</option>
-            </select>
-            <select v-model="varCategoryFilter" aria-label="类别筛选">
-              <option value="all">全部类别</option>
-              <option value="输入">输入</option>
-              <option value="输出">输出</option>
-              <option value="内部">内部</option>
-              <option value="模型参数">模型参数</option>
-              <option value="未知">未知</option>
-            </select>
-            <select v-model="varQualityFilter" aria-label="质量筛选">
-              <option value="all">全部质量</option>
-              <option value="高">高</option>
-              <option value="中">中</option>
-              <option value="低">低</option>
-            </select>
-            <select v-model.number="varPageSize" aria-label="每页数量">
-              <option :value="20">20 条/页</option>
-              <option :value="50">50 条/页</option>
-              <option :value="100">100 条/页</option>
-            </select>
-            <label class="tp-check"><input v-model="varHasRange" type="checkbox" />仅看有值域</label>
-            <span class="mp-muted">筛选 {{ filteredVariables.length }} / 共 {{ allVariables.length }}</span>
-          </div>
-
-          <div class="tp-quality">
-            <span>平均质量 <b class="mono">{{ quality.average }}</b></span>
-            <span class="tp-q high">高 {{ quality.high }}</span>
-            <span class="tp-q mid">中 {{ quality.mid }}</span>
-            <span class="tp-q low">低 {{ quality.low }}</span>
-            <span class="mp-muted">有值域 {{ quality.withRange }} / {{ quality.total }}</span>
-          </div>
-
-          <div v-if="!filteredVariables.length" class="mp-placeholder compact">
-            <FileText :size="22" />
-            <b>没有符合筛选条件的变量</b>
-            <span>调整搜索或筛选条件后再看。</span>
-          </div>
-          <template v-else>
-            <div class="mp-table-wrap">
-              <table class="mp-table tp-var-table">
-                <thead>
-                  <tr>
-                    <th>所属单元</th><th>变量名</th><th>类型</th><th>类别</th>
-                    <th>值域范围 / 相关常量</th><th>依据</th><th>质量</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="item in pagedVariables" :key="`${item.row.unit}-${item.row.name}-${item.row.category}`">
-                    <td class="tp-var-unit">{{ item.row.unit }}</td>
-                    <td><b>{{ item.row.name }}</b></td>
-                    <td>{{ item.row.type || '未知' }}</td>
-                    <td><span class="mp-tag type">{{ item.row.category }}</span></td>
-                    <td class="tp-var-range">{{ item.row.range }}</td>
-                    <td class="mp-evidence">{{ item.row.basis }}</td>
-                    <td>
-                      <span class="tp-score" :class="item.quality.level">{{ item.quality.score }} · {{ item.quality.level }}</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="tp-pagination">
-              <span class="mp-muted">
-                共 {{ filteredVariables.length }} 条 · 第 {{ Math.min(varPage, varPageCount) }} / {{ varPageCount }} 页
-              </span>
-              <button class="mp-btn" type="button" :disabled="varPage <= 1" @click="prevVarPage">
-                上一页
-              </button>
-              <button class="mp-btn" type="button" :disabled="varPage >= varPageCount" @click="nextVarPage">
-                下一页
-              </button>
-            </div>
-          </template>
-        </template>
-        <p v-if="hasInferred" class="tp-var-note">
-          部分变量的类型与类别为按代码用法推断，仅供参考；值域依据见「依据」列。
-        </p>
-      </template>
-
-      <div v-else-if="resultTab === 'variables'" class="mp-placeholder compact">
-        <FileText :size="22" />
-        <b>尚未提取关键变量</b>
-        <span>点击上方「提取业务逻辑」同时生成变量与业务逻辑。</span>
-      </div>
-
-      <div
-        ref="logicSection"
-        v-if="resultTab === 'logic'"
-        class="tp-logic-section"
-      >
+      <div ref="logicSection" class="tp-logic-section">
         <div v-if="logicError" class="mp-hint bad">
           <XCircle :size="14" />{{ logicError }}
         </div>
-        <div v-if="logic && !logic.length" class="mp-placeholder compact">
-          <FileText :size="22" />
-          <b>没有提取到业务逻辑</b>
-          <span>控制程序里没有识别到条件、赋值或功能块调用。</span>
+        <div v-if="combinedLogicRows.length" class="tp-logic-head">
+          <h3>业务逻辑</h3>
+          <span class="mp-muted">共 {{ combinedLogicRows.length }} 条</span>
         </div>
-        <div v-else-if="logic?.length" class="mp-table-wrap tp-logic-wrap">
+        <div v-if="combinedLogicRows.length" class="mp-table-wrap tp-logic-wrap">
           <table class="mp-table tp-logic-table">
             <thead>
               <tr>
                 <th>所属单元</th><th>PLC</th><th>逻辑类型</th><th>触发条件</th>
-                <th>执行动作</th><th>依据</th><th>置信度</th>
+                <th>执行动作</th><th>关键变量</th><th>值域</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, index) in logic" :key="`${row.unit}-${row.kind}-${index}`">
+              <tr v-for="row in pagedLogicRows" :key="row.key">
                 <td class="tp-var-unit">{{ row.unit }}</td>
                 <td class="mono">{{ row.plc || '—' }}</td>
-                <td><span class="mp-tag type">{{ row.kind }}</span></td>
-                <td class="tp-logic-condition">{{ row.condition }}</td>
-                <td class="tp-logic-action">{{ row.action }}</td>
-                <td class="mp-evidence">{{ row.basis }}</td>
                 <td>
-                  <span class="tp-score" :class="logicClass(row.confidence)">
-                    {{ row.confidence ?? '—' }}<template v-if="row.confidence != null"> · {{ logicLevel(row.confidence) }}</template>
-                  </span>
+                  <div class="tp-logic-type">
+                    <span class="mp-tag type">{{ row.kind }}</span>
+                    <span v-if="row.confidence != null" class="tp-score" :class="logicClass(row.confidence)">
+                      {{ row.confidence }} · {{ logicLevel(row.confidence) }}
+                    </span>
+                  </div>
+                </td>
+                <td class="tp-logic-condition">{{ row.condition }}</td>
+                <td class="tp-logic-action">
+                  {{ row.action }}
+                  <small v-if="row.basis" class="tp-logic-basis">依据：{{ row.basis }}</small>
+                </td>
+                <td>
+                  <div class="tp-logic-vars">
+                  <template v-if="row.variables.length">
+                    <span
+                      v-for="variable in row.variables"
+                      :key="`${variable.unit}-${variable.name}`"
+                      class="tp-var-chip"
+                      :title="variable.type || '未知'"
+                    >
+                      {{ variable.name }}
+                    </span>
+                  </template>
+                  <span v-else>—</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="tp-logic-ranges">
+                  <template v-if="row.variables.length">
+                    <span
+                      v-for="variable in row.variables"
+                      :key="`${variable.unit}-${variable.name}-range`"
+                      class="tp-range-chip"
+                    >
+                      {{ variable.range || '未定' }}
+                    </span>
+                  </template>
+                  <span v-else>—</span>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div v-else-if="!logicError" class="mp-placeholder compact">
-          <FileText :size="22" />
-          <b>尚未提取业务逻辑</b>
-          <span>点击上方「提取业务逻辑」从已逆向源码生成规则。</span>
+        <div v-if="combinedLogicRows.length" class="tp-pagination">
+          <span class="mp-muted">
+            共 {{ combinedLogicRows.length }} 条 · 第 {{ Math.min(logicPage, logicPageCount) }} / {{ logicPageCount }} 页
+          </span>
+          <select v-model.number="logicPageSize" aria-label="每页数量">
+            <option :value="10">10 条/页</option>
+            <option :value="20">20 条/页</option>
+            <option :value="50">50 条/页</option>
+          </select>
+          <button class="mp-btn" type="button" :disabled="logicPage <= 1" @click="prevLogicPage">
+            上一页
+          </button>
+          <button class="mp-btn" type="button" :disabled="logicPage >= logicPageCount" @click="nextLogicPage">
+            下一页
+          </button>
+        </div>
+        <div v-else-if="!variablesError && !logicError" class="mp-placeholder compact">
+          <span>点击上方「提取业务逻辑」生成业务逻辑。</span>
         </div>
       </div>
       </div>
