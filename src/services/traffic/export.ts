@@ -5,6 +5,7 @@ import {
   type TrafficResult,
   type TrafficVariable,
 } from '@/domain/traffic';
+import { buildLogicRows } from './logic';
 
 const BOM = '﻿';
 
@@ -274,6 +275,16 @@ export function buildResultJson(
   logic?: TrafficLogic[] | null,
 ): string {
   const units = result.units.map(({ text: _text, ...unit }) => unit);
+  const rows = buildLogicRows(variables, logic ?? null).map((row) => ({
+    unit: row.unit,
+    plc: row.plc,
+    kind: row.kind,
+    condition: row.condition,
+    action: row.action,
+    basis: row.basis,
+    confidence: row.confidence,
+    variables: row.variables.map((item) => ({ ...item, quality: variableQuality(item) })),
+  }));
   return JSON.stringify(
     {
       generatedAt: generatedStamp(generatedAt),
@@ -291,11 +302,10 @@ export function buildResultJson(
         parsed: result.parsed ?? false,
         unitCount: units.length,
         variableCount: variables?.length ?? 0,
-        logicCount: logic?.length ?? 0,
+        logicCount: rows.length,
         units,
       },
-      variables: variables?.map((row) => ({ ...row, quality: variableQuality(row) })) ?? [],
-      logic: logic ?? [],
+      logic: rows,
     },
     null,
     2,

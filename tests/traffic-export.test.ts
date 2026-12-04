@@ -107,23 +107,37 @@ describe('traffic exports', () => {
     expect(page).toContain('90 · 高');
   });
 
-  it('includes quality scores in the JSON export', () => {
-    const payload = JSON.parse(buildResultJson(result, variables, '2026-11-18 19:10:00')) as {
+  it('nests key variables inside logic rows in the JSON export', () => {
+    const logic = [{
+      unit: 'FB_FuelController',
+      plc: '192.168.20.55',
+      kind: '条件控制',
+      condition: 'Deviation > 43.0',
+      action: 'Alarm := TRUE;',
+      basis: 'IF Deviation > 43.0 THEN',
+      confidence: 90,
+    }];
+    const payload = JSON.parse(buildResultJson(result, variables, '2026-11-18 19:10:00', logic)) as {
       result: {
         units: Array<Record<string, unknown>>; traffic?: unknown;
         unitCount: number; variableCount: number; logicCount: number;
       };
-      variables: Array<{ name: string; quality: { score: number; level: string } }>;
-      logic: unknown[];
+      logic: Array<{
+        kind: string;
+        variables: Array<{ name: string; quality: { score: number; level: string } }>;
+      }>;
+      variables?: unknown;
     };
-    expect(payload.variables[0]).toMatchObject({
-      name: 'Deviation',
-      quality: { score: 90, level: '高' },
+    expect(payload.logic[0]).toMatchObject({
+      kind: '条件控制',
+      variables: [{ name: 'Deviation', quality: { score: 90, level: '高' } }],
     });
+    expect(payload.logic.some((row) => row.kind === '其他关键变量')).toBe(true);
+    expect(payload.logic[0].variables[0]).toHaveProperty('range');
     expect(payload.result.unitCount).toBe(1);
     expect(payload.result.variableCount).toBe(2);
-    expect(payload.result.logicCount).toBe(0);
-    expect(payload.logic).toEqual([]);
+    expect(payload.result.logicCount).toBe(payload.logic.length);
+    expect(payload).not.toHaveProperty('variables');
     expect(payload.result.units[0]).not.toHaveProperty('text');
     expect(payload.result).not.toHaveProperty('traffic');
   });
