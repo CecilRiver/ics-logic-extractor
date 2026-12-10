@@ -139,26 +139,26 @@ const DEVICE_KEYS = {
 const TOPOLOGY_KEYS = {
   subject: ['subject', 'subjectName', 'subjectDevice', '行为主体', '行为主体的设备名称', '主体'],
   subjectType: ['subjectType', 'subjectDeviceType', '行为主体的设备类型', '主体类型'],
-  object: ['object', 'objectName', 'objectDevice', '行为客体', '行为客体的设备名称', '客体'],
+  object: ['object', 'objectName', 'objectDevice', '行为客体', '行为客体的设备名称', '客体', '目标设备', '目标设备名称'],
   objectType: ['objectType', 'objectDeviceType', '行为客体的设备类型', '客体类型'],
   actionType: ['actionType', 'action', '行为类型', '操作类型'],
   content: ['content', 'behavior', 'actionContent', '行为内容', '内容'],
   targetType: ['targetType', '行为目标类型', '目标类型'],
   targetParam: ['targetParam', 'targetParameter', 'paramName', '行为目标参数名称', '目标参数名称', '目标参数'],
   targetValue: ['targetValue', 'targetParamValue', 'paramValue', '行为目标参数值', '目标参数值'],
-  operationObject: ['operationObject', 'operatedObject', 'targetObject', 'operationTarget', '操作对象', '被操作对象', '操作目标'],
+  operationObject: ['operationObject', 'operatedObject', 'targetObject', 'operationTarget', '操作对象', '被操作对象', '操作目标', '操作变量'],
   valueType: ['valueType', 'valueKind', 'rangeType', '值域类型', '取值类型'],
   valueRange: ['valueRange', 'operationRange', 'range', '操作值域', '值域', '取值范围', '允许范围', '操作范围'],
   valueMin: ['valueMin', 'min', 'minValue', 'lowerLimit', '下限', '最小值'],
   valueMax: ['valueMax', 'max', 'maxValue', 'upperLimit', '上限', '最大值'],
   valueUnit: ['valueUnit', 'unit', 'rangeUnit', '单位', '值域单位'],
-  valueNominal: ['valueNominal', 'nominal', 'nominalValue', 'ratedValue', '额定值', '标称值', '典型值'],
+  valueNominal: ['valueNominal', 'nominal', 'nominalValue', 'ratedValue', '初始工况', '初始值', '额定值', '标称值', '典型值'],
   evidence: ['evidence', 'source', 'quote', '原文依据', '依据', '原文'],
 };
 
 const LOGIC_KEYS = {
   ...TOPOLOGY_KEYS,
-  triggerCause: ['triggerCause', 'cause', '行为触发原因', '触发原因'],
+  triggerCause: ['triggerCause', 'cause', 'condition', 'precondition', '行为触发原因', '触发原因', '操作前提', '前提'],
   triggerType: ['triggerType', '行为触发类型', '触发类型'],
   triggerResult: ['triggerResult', 'resultEffect', '行为触发结果', '触发结果'],
 };

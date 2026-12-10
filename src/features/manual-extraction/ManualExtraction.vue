@@ -19,8 +19,10 @@ import {
 } from 'lucide-vue-next';
 import {
   buildMarkdown,
+  buildOperationRows,
   downloadJson,
   downloadText,
+  ensureBaselineOperations,
   mergeExtractions,
   type ManualDevice,
   type ManualExtraction,
@@ -43,19 +45,21 @@ import {
 } from '@/services/manual/history';
 import { createRun, runExtraction, type SegmentRun } from '@/services/manual/orchestrator';
 import { extractPdfPages, splitPlainText } from '@/services/manual/pdf';
+import { renderSegmentPreview } from '@/services/manual/preview';
 import DevicesTable from './DevicesTable.vue';
-import LogicTable from './LogicTable.vue';
+import OperationTable from './OperationTable.vue';
+import SegmentPages from './SegmentPages.vue';
 import TopologyTable from './TopologyTable.vue';
 import '@/styles/history.css';
 import '@/styles/quick-nav.css';
 import './manual-extraction.css';
 
-type Tab = 'devices' | 'topology' | 'logic' | 'raw';
+type Tab = 'devices' | 'topology' | 'operations' | 'raw';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'devices', label: '设备' },
   { id: 'topology', label: '业务拓扑' },
-  { id: 'logic', label: '业务逻辑' },
+  { id: 'operations', label: '业务逻辑' },
   { id: 'raw', label: '原始输出' },
 ];
 
@@ -87,6 +91,10 @@ const uploadCollapsed = ref(false);
 const extractCollapsed = ref(false);
 const resultsCollapsed = ref(false);
 const previewSegment = ref<ManualSegment | null>(null);
+const previewView = ref<'page' | 'formatted' | 'raw'>('formatted');
+const previewHtml = computed(() =>
+  previewSegment.value ? renderSegmentPreview(previewSegment.value.text) : '',
+);
 const pages = ref<string[]>([]);
 const readState = ref<'idle' | 'reading' | 'ready' | 'error'>('idle');
 const readError = ref('');
@@ -100,7 +108,7 @@ const fatalError = ref('');
 const notice = ref('');
 const dragging = ref(false);
 const activeSegment = ref<'all' | number>('all');
-const tab = ref<Tab>('devices');
+const tab = ref<Tab>('operations');
 const health = ref<{ configured: boolean; model: string } | null>(null);
 const healthError = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -173,6 +181,7 @@ function goResults() {
 
 function openSegment(segment: ManualSegment) {
   previewSegment.value = segment;
+  previewView.value = file.value && fileMeta.value?.kind === 'pdf' ? 'page' : 'formatted';
 }
 
 function closeSegment() {
@@ -279,7 +288,7 @@ async function openHistory(name: string) {
     fatalError.value = '';
     notice.value = `已载入历史运行：${detail.meta.source}`;
     activeSegment.value = 'all';
-    tab.value = 'devices';
+    tab.value = 'operations';
     runFinished.value = true;
     historyName.value = name;
     historyOpen.value = false;
@@ -410,7 +419,7 @@ function reset() {
   fatalError.value = '';
   notice.value = '';
   activeSegment.value = 'all';
-  tab.value = 'devices';
+  tab.value = 'operations';
   runFinished.value = false;
   historyName.value = '';
   historyError.value = '';
@@ -481,10 +490,10 @@ async function start(targets: ManualSegment[] = segments.value, mode: RunMode = 
     const failedCount = result.runs.filter((run) => run.status === 'error').length;
     runFinished.value = true;
     if (mode === 'attributes' && result.runs.some((run) => run.status === 'done')) {
-      tab.value = 'topology';
+      tab.value = 'operations';
       notice.value = failedCount
         ? `提取业务逻辑结束：${failedCount} 个分段失败，可单独重试；已成功的结果可继续复核。`
-        : '提取业务逻辑完成：操作对象与操作值域见「业务拓扑」「业务逻辑」表。';
+        : '提取业务逻辑完成：操作对象与操作值域见「业务逻辑」表。';
       resultsCollapsed.value = false;
       void scrollToSection(resultsSection.value);
       void saveHistory(true);
@@ -605,6 +614,12 @@ const logicRows = computed<Sourced<ManualLogicRow>[]>(() =>
       })),
 );
 
+const operationRows = computed(() => {
+  const rows = buildOperationRows(topologyRows.value, logicRows.value);
+  if (!rows.length && !runFinished.value) return rows;
+  return ensureBaselineOperations(rows);
+});
+
 const modelName = computed(() => {
   for (const segment of segments.value) {
     const run = runs.value[segment.index];
@@ -626,7 +641,21 @@ function extractionPayload(): ManualExtraction {
 }
 
 function exportJson() {
-  downloadJson(`${baseName.value}-抽取结果.json`, extractionPayload());
+  const payload = extractionPayload();
+  downloadJson(`${baseName.value}-抽取结果.json`, {
+    schemaVersion: 1,
+    source: payload.source,
+    exportedAt: payload.exportedAt,
+    model: payload.model,
+    operations: operationRows.value.map((row) => ({
+      targetDevice: row.targetDevice,
+      operationVariable: row.operationVariable,
+      operationRange: row.operationRange,
+      precondition: row.precondition,
+      isTrip: row.isTrip,
+      sources: row.sources,
+    })),
+  });
 }
 
 function exportMarkdown() {
@@ -641,13 +670,13 @@ const scope = computed(() =>
     ? {
         devices: merged.value.devices.length,
         topology: merged.value.topology.length,
-        logic: merged.value.logic.length,
+        operations: operationRows.value.length,
         sources: extractions.value.length,
       }
     : {
         devices: currentRun.value?.devices.length ?? 0,
         topology: currentRun.value?.topology.length ?? 0,
-        logic: currentRun.value?.logic.length ?? 0,
+        operations: operationRows.value.length,
         sources: 1,
       },
 );
@@ -695,7 +724,7 @@ function segmentStatusText(segment: ManualSegment): string {
 function tabCount(id: Tab): number | null {
   if (id === 'devices') return deviceRows.value.length;
   if (id === 'topology') return topologyRows.value.length;
-  if (id === 'logic') return logicRows.value.length;
+  if (id === 'operations') return operationRows.value.length;
   return null;
 }
 
@@ -1004,7 +1033,7 @@ function rawLength(stage: ManualStage): number {
         <div class="mp-summary">
           <div><span>设备</span><b class="mono">{{ formatNumber(scope.devices) }}</b></div>
           <div><span>业务拓扑</span><b class="mono">{{ formatNumber(scope.topology) }}</b></div>
-          <div><span>业务逻辑</span><b class="mono">{{ formatNumber(scope.logic) }}</b></div>
+          <div><span>业务逻辑</span><b class="mono">{{ formatNumber(scope.operations) }}</b></div>
           <div><span>覆盖分段</span><b class="mono">{{ formatNumber(scope.sources) }}</b></div>
         </div>
 
@@ -1024,7 +1053,7 @@ function rawLength(stage: ManualStage): number {
 
         <DevicesTable v-if="tab === 'devices'" :rows="deviceRows" />
         <TopologyTable v-else-if="tab === 'topology'" :rows="topologyRows" />
-        <LogicTable v-else-if="tab === 'logic'" :rows="logicRows" />
+        <OperationTable v-else-if="tab === 'operations'" :rows="operationRows" />
         <template v-else>
           <div v-if="activeSegment === 'all'" class="mp-placeholder compact">
             <FileText :size="22" />
@@ -1180,14 +1209,49 @@ function rawLength(stage: ManualStage): number {
                   {{ formatNumber(previewSegment.chars) }} 字
                 </small>
               </div>
-              <button class="mp-modal-close" type="button" aria-label="关闭" @click="closeSegment">
-                <X :size="16" />
-              </button>
+              <div class="mp-modal-actions">
+                <div class="mp-modal-views">
+                  <button
+                    v-if="file && fileMeta?.kind === 'pdf'"
+                    type="button"
+                    :class="{ active: previewView === 'page' }"
+                    @click="previewView = 'page'"
+                  >
+                    原版面
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: previewView === 'formatted' }"
+                    @click="previewView = 'formatted'"
+                  >
+                    排版文本
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: previewView === 'raw' }"
+                    @click="previewView = 'raw'"
+                  >
+                    原文
+                  </button>
+                </div>
+                <button class="mp-modal-close" type="button" aria-label="关闭" @click="closeSegment">
+                  <X :size="16" />
+                </button>
+              </div>
             </div>
             <div class="mp-modal-body">
-              <pre>{{ previewSegment.text }}</pre>
+              <SegmentPages
+                v-if="previewView === 'page' && file && fileMeta?.kind === 'pdf'"
+                :file="file"
+                :page-start="previewSegment.pageStart"
+                :page-end="previewSegment.pageEnd"
+              />
+              <div v-else-if="previewView === 'formatted'" class="mp-preview" v-html="previewHtml" />
+              <pre v-else class="mp-preview-raw">{{ previewSegment.text }}</pre>
             </div>
-            <div class="mp-modal-foot">该段原文将按当前分段口径发送给模型。</div>
+            <div class="mp-modal-foot">
+              原版面直接渲染 PDF 页面；排版文本按标题、段落、表格和公式整理；原文保留提取文本的换行。
+            </div>
           </div>
         </div>
       </Teleport>

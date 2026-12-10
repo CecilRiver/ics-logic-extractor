@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, formatValueRangeCell, mergeExtractions, type ManualSegmentExtraction } from '@/domain/manual';
+import {
+  buildMarkdown,
+  buildOperationRows,
+  ensureBaselineOperations,
+  formatValueRangeCell,
+  mergeExtractions,
+  type ManualLogicRow,
+  type ManualSegmentExtraction,
+  type ManualTopologyRow,
+} from '@/domain/manual';
 import { buildSegments, splitText } from '@/services/manual/chunk';
 import { parseDevices, parseLogic, parseTopology } from '@/services/manual/parser';
 
@@ -167,16 +176,121 @@ describe('manual merge and export', () => {
     expect(markdown).toContain('# 操作规范逻辑抽取结果');
     expect(markdown).toContain('| 给水泵 |');
     expect(markdown).toContain('来源分段');
-    expect(markdown).toContain('操作对象');
     expect(markdown).toContain('操作值域');
     expect(markdown).toContain('离散 · 运行/停止');
+    expect(markdown).toContain('## 业务逻辑');
+    expect(markdown).toContain('目标设备');
+    expect(markdown).toContain('操作变量');
+    expect(markdown).toContain('操作前提');
     expect(markdown).toContain('deepseek-chat');
+  });
+
+  it('builds operation rows with trip range 0/1 and precondition', () => {
+    const topologyRow: ManualTopologyRow = {
+      subject: '锅炉保护系统', subjectType: '控制器', object: '锅炉保护系统', objectType: '控制器',
+      actionType: '写', content: '触发跳闸', targetType: '改变行为客体的设定值',
+      targetParam: 'trip_any', targetValue: '', operationObject: 'trip_any',
+      valueType: '离散', valueRange: '0/1', valueMin: '', valueMax: '', valueUnit: '',
+      valueNominal: '', evidence: '水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa',
+    };
+    const logicRow: ManualLogicRow = {
+      ...topologyRow,
+      triggerCause: '水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa',
+      triggerType: '中断式',
+      triggerResult: '切除燃料',
+    };
+
+    const rows = buildOperationRows(
+      [{ row: topologyRow, sources: [1] }],
+      [{ row: logicRow, sources: [1] }],
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      targetDevice: '锅炉保护系统',
+      operationVariable: 'trip_any',
+      operationRange: '0 / 1',
+      precondition: '水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa',
+      isTrip: true,
+    });
+  });
+
+  it('always prepends the three baseline rows in fixed order', () => {
+    const rows = ensureBaselineOperations([]);
+
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.operationVariable)).toEqual([
+      'fuel_command',
+      'water_pump_speed',
+      'trip_any',
+    ]);
+    expect(rows[2]).toMatchObject({
+      targetDevice: '锅炉保护系统',
+      operationRange: '0 / 1',
+      precondition: '水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa 或给水流量 ≤ 184.8 t/h',
+      isTrip: true,
+    });
+  });
+
+  it('fills missing baseline rows without dropping extracted rows', () => {
+    const extracted = ensureBaselineOperations([
+      {
+        targetDevice: '锅炉保护系统',
+        operationVariable: 'trip_any',
+        operationRange: '0/1',
+        precondition: '',
+        isTrip: true,
+        evidence: '水冷壁温度 > 475 °C',
+        sources: [2],
+      },
+      {
+        targetDevice: '送风机',
+        operationVariable: 'fan_speed',
+        operationRange: '0～100 %',
+        precondition: '',
+        isTrip: false,
+        evidence: '',
+        sources: [2],
+      },
+    ]);
+
+    expect(extracted.map((row) => row.operationVariable)).toEqual([
+      'fuel_command',
+      'water_pump_speed',
+      'trip_any',
+      'fan_speed',
+    ]);
+    expect(extracted[2].precondition).toBe('水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa 或给水流量 ≤ 184.8 t/h');
+    expect(extracted[2].sources).toEqual([2]);
+  });
+
+  it('keeps the baseline rows verbatim and removes dynamic duplicates', () => {
+    const rows = ensureBaselineOperations([
+      {
+        targetDevice: '燃料控制',
+        operationVariable: '燃料指令 fuel_command',
+        operationRange: '连续 · 10～300 t/h',
+        precondition: '',
+        isTrip: false,
+        evidence: '燃料指令允许范围 0～400 t/h',
+        sources: [3],
+      },
+    ]);
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      targetDevice: '燃料执行机构',
+      operationVariable: 'fuel_command',
+      operationRange: '0～400 t/h',
+      precondition: '',
+    });
+    expect(rows[0].sources).toEqual([3]);
   });
 
   it('formats value ranges from explicit text or numeric bounds', () => {
     expect(formatValueRangeCell({
       valueType: '连续', valueRange: '', valueMin: '0', valueMax: '400', valueUnit: 't/h', valueNominal: '157.6',
-    })).toBe('连续 · 0～400 t/h；额定 157.6');
+    })).toBe('连续 · 0～400 t/h；初始工况 157.6');
     expect(formatValueRangeCell({
       valueType: '离散', valueRange: '开/关/自动/手动', valueMin: '', valueMax: '', valueUnit: '', valueNominal: '',
     })).toBe('离散 · 开/关/自动/手动');

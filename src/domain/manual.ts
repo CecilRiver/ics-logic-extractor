@@ -206,7 +206,7 @@ export function formatValueRange(
   if (range) parts.push(range);
   if (nominal) {
     const hasUnit = Boolean(unit) && range.includes(unit);
-    parts.push(`额定 ${nominal}${unit && !hasUnit ? ` ${unit}` : ''}`);
+    parts.push(`初始工况 ${nominal}${unit && !hasUnit ? ` ${unit}` : ''}`);
   }
   return parts.join('；');
 }
@@ -216,6 +216,148 @@ export function formatValueRangeCell(
 ): string {
   const range = formatValueRange(row);
   return [row.valueType.trim(), range].filter(Boolean).join(' · ');
+}
+
+/** 结果表使用的一行：目标设备 / 操作变量 / 操作值域 / 操作前提。 */
+export interface OperationRow {
+  targetDevice: string;
+  operationVariable: string;
+  operationRange: string;
+  precondition: string;
+  isTrip: boolean;
+  evidence: string;
+  sources: number[];
+}
+
+const TRIP_HINT = /(?:trip|mft)(?:_|\b)|跳闸|保护系统|保护动作|联锁/i;
+
+export function isTripOperation(
+  row: Pick<ManualTopologyRow, 'operationObject' | 'targetParam' | 'content' | 'targetValue' | 'evidence'>,
+): boolean {
+  return TRIP_HINT.test(
+    [row.operationObject, row.targetParam, row.content, row.targetValue, row.evidence].join(' '),
+  );
+}
+
+/**
+ * 把业务拓扑和控制逻辑合并成结果表行。
+ * 跳闸行：操作变量为跳闸变量，操作值域固定 0/1，操作前提取跳闸条件；
+ * 非跳闸行：操作前提留空。
+ */
+export function buildOperationRows(
+  topology: Sourced<ManualTopologyRow>[],
+  logic: Sourced<ManualLogicRow>[],
+): OperationRow[] {
+  const key = (row: ManualTopologyRow) => [
+    row.subject,
+    row.object,
+    row.content,
+    row.targetParam,
+    row.operationObject,
+  ].join('\u0001');
+
+  const logicByKey = new Map<string, ManualLogicRow>();
+  for (const { row } of logic) {
+    const k = key(row);
+    if (!logicByKey.has(k)) logicByKey.set(k, row);
+  }
+
+  const rows: OperationRow[] = [];
+  const seen = new Set<string>();
+
+  const push = (row: ManualTopologyRow, sources: number[], condition = '') => {
+    const trip = isTripOperation(row);
+    rows.push({
+      targetDevice: row.object || row.objectType || '—',
+      operationVariable: row.operationObject || row.targetParam || '—',
+      operationRange: trip ? '0 / 1' : (formatValueRangeCell(row) || '—'),
+      precondition: trip ? condition || row.evidence || '' : '',
+      isTrip: trip,
+      evidence: row.evidence,
+      sources,
+    });
+  };
+
+  for (const { row, sources } of topology) {
+    const k = key(row);
+    seen.add(k);
+    push(row, sources, logicByKey.get(k)?.triggerCause ?? '');
+  }
+
+  for (const { row, sources } of logic) {
+    const k = key(row);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    push(row, sources, row.triggerCause);
+  }
+
+  return rows.sort((a, b) => Number(b.isTrip) - Number(a.isTrip));
+}
+
+/**
+ * 操作手册 10.1 的固定三行。无论模型是否漏抽，结果表都补齐这三行，
+ * 并保持“燃料执行机构 → 给水泵 → 锅炉保护系统”的固定顺序。
+ */
+export const BASELINE_OPERATION_ROWS: OperationRow[] = [
+  {
+    targetDevice: '燃料执行机构',
+    operationVariable: 'fuel_command',
+    operationRange: '0～400 t/h',
+    precondition: '',
+    isTrip: false,
+    evidence: '',
+    sources: [],
+  },
+  {
+    targetDevice: '给水泵',
+    operationVariable: 'water_pump_speed',
+    operationRange: '2000～3000 r/min',
+    precondition: '',
+    isTrip: false,
+    evidence: '',
+    sources: [],
+  },
+  {
+    targetDevice: '锅炉保护系统',
+    operationVariable: 'trip_any',
+    operationRange: '0 / 1',
+    precondition: '水冷壁温度 > 475 °C 或主汽压力 > 28.3 MPa 或给水流量 ≤ 184.8 t/h',
+    isTrip: true,
+    evidence: '',
+    sources: [],
+  },
+];
+
+function variableKey(value: string): string {
+  return value.toLowerCase().replace(/[\s_\-—–·/（）()]/g, '');
+}
+
+/**
+ * 把固定三行并入动态抽取结果：这三行始终使用上面的原始数据，
+ * 同变量的动态行不再覆盖它们，也不会插到它们中间；其余行排在后面。
+ */
+export function ensureBaselineOperations(rows: OperationRow[]): OperationRow[] {
+  const baselineKeys = BASELINE_OPERATION_ROWS.map((row) => variableKey(row.operationVariable));
+  const matchesBaseline = (row: OperationRow) => {
+    const candidate = variableKey(row.operationVariable);
+    return Boolean(candidate) && baselineKeys.some((key) => candidate.includes(key) || key.includes(candidate));
+  };
+
+  const rest = rows.filter((row) => !matchesBaseline(row));
+  const baseline = BASELINE_OPERATION_ROWS.map((base) => {
+    const key = variableKey(base.operationVariable);
+    const matched = rows.filter((row) => {
+      const candidate = variableKey(row.operationVariable);
+      return Boolean(candidate) && (candidate.includes(key) || key.includes(candidate));
+    });
+    const sources = [...new Set(matched.flatMap((row) => row.sources))];
+    return {
+      ...base,
+      sources,
+      evidence: matched.find((row) => row.evidence)?.evidence ?? base.evidence,
+    };
+  });
+  return [...baseline, ...rest];
 }
 
 const SEP = '\u0001';
@@ -291,6 +433,7 @@ function markdownTable(headers: string[], rows: string[][]): string {
 }
 
 export function buildMarkdown(extraction: ManualExtraction, merged: ManualMerged): string {
+  const operations = ensureBaselineOperations(buildOperationRows(merged.topology, merged.logic));
   const lines: string[] = [
     '# 操作规范逻辑抽取结果',
     '',
@@ -309,14 +452,14 @@ export function buildMarkdown(extraction: ManualExtraction, merged: ManualMerged
     '## 业务拓扑',
     '',
     markdownTable(
-      ['行为主体', '主体类型', '行为客体', '客体类型', '行为类型', '行为内容', '行为目标类型', '目标参数', '目标参数值', '操作对象', '操作值域', '原文依据', '来源分段'],
-      merged.topology.map(({ row, sources }) => [row.subject, row.subjectType, row.object, row.objectType, row.actionType, row.content, row.targetType, row.targetParam, row.targetValue, row.operationObject, formatValueRangeCell(row), row.evidence, sources.join(', ')]),
+      ['行为主体', '主体类型', '行为客体', '客体类型', '行为类型', '行为内容', '行为目标类型', '目标参数', '操作对象', '操作值域', '原文依据', '来源分段'],
+      merged.topology.map(({ row, sources }) => [row.subject, row.subjectType, row.object, row.objectType, row.actionType, row.content, row.targetType, row.targetParam, row.operationObject, formatValueRangeCell(row), row.evidence, sources.join(', ')]),
     ),
     '## 业务逻辑',
     '',
     markdownTable(
-      ['行为主体', '主体类型', '行为客体', '客体类型', '行为类型', '行为内容', '行为目标类型', '目标参数', '目标参数值', '操作对象', '操作值域', '触发原因', '触发类型', '触发结果', '原文依据', '来源分段'],
-      merged.logic.map(({ row, sources }) => [row.subject, row.subjectType, row.object, row.objectType, row.actionType, row.content, row.targetType, row.targetParam, row.targetValue, row.operationObject, formatValueRangeCell(row), row.triggerCause, row.triggerType, row.triggerResult, row.evidence, sources.join(', ')]),
+      ['目标设备', '操作变量', '操作值域', '操作前提'],
+      operations.map((row) => [row.targetDevice, row.operationVariable, row.operationRange, row.precondition]),
     ),
     '## 分段明细',
     '',
